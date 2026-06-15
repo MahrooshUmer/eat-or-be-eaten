@@ -1,0 +1,612 @@
+from graphics import Canvas
+import random
+import time
+
+# -----------------------------
+# CONSTANTS
+# -----------------------------
+
+CANVAS_WIDTH = 760
+CANVAS_HEIGHT = 520
+
+INFO_BAR_HEIGHT = 55
+GRAPH_WIDTH = 150
+WORLD_RIGHT_EDGE = CANVAS_WIDTH - GRAPH_WIDTH
+
+BACKGROUND_COLOR = "lightblue"
+INFO_BAR_COLOR = "lightgray"
+GRAPH_COLOR = "white"
+
+GRASS_COLOR = "green"
+RABBIT_COLOR = "white"
+FOX_COLOR = "red"
+
+GRASS_RADIUS = 4
+RABBIT_RADIUS = 8
+FOX_RADIUS = 11
+
+STARTING_GRASS = 90
+STARTING_RABBITS = 22
+STARTING_FOXES = 5
+MAX_GRASS = 240
+
+RABBIT_START_ENERGY = 70
+RABBIT_ENERGY_LOSS = 0.22
+
+FOX_START_ENERGY = 110
+FOX_ENERGY_LOSS = 0.38
+
+GRASS_ENERGY_GAIN = 32
+RABBIT_ENERGY_GAIN = 75
+
+RABBIT_REPRODUCE_ENERGY = 115
+FOX_REPRODUCE_ENERGY = 185
+
+GRASS_GROW_CHANCE_DAY = 0.42
+GRASS_GROW_CHANCE_NIGHT = 0.20
+
+RABBIT_SPEED = 3.2
+RABBIT_FLEE_SPEED = 5.0
+FOX_SPEED = 4.1
+HUNGRY_FOX_SPEED = 5.3
+
+RABBIT_GRASS_DETECTION_RADIUS = 95
+RABBIT_FOX_DETECTION_RADIUS = 75
+FOX_RABBIT_DETECTION_RADIUS = 180
+
+FOX_RETARGET_TIME = 18
+
+DELAY = 0.045
+DEBUG_PRINTS = False
+
+
+# -----------------------------
+# SAFE GRAPHICS HELPERS
+# -----------------------------
+
+def safe_create_rectangle(canvas, x1, y1, x2, y2, color):
+    try:
+        return canvas.create_rectangle(x1, y1, x2, y2, color)
+    except TypeError:
+        shape = canvas.create_rectangle(x1, y1, x2, y2)
+        canvas.set_color(shape, color)
+        return shape
+
+
+def safe_create_oval(canvas, x1, y1, x2, y2, color):
+    try:
+        return canvas.create_oval(x1, y1, x2, y2, color)
+    except TypeError:
+        shape = canvas.create_oval(x1, y1, x2, y2)
+        canvas.set_color(shape, color)
+        return shape
+
+
+def safe_create_text(canvas, x, y, text, color):
+    try:
+        return canvas.create_text(x, y, text, color)
+    except TypeError:
+        shape = canvas.create_text(x, y, text)
+        try:
+            canvas.set_color(shape, color)
+        except:
+            pass
+        return shape
+
+
+def safe_create_line(canvas, x1, y1, x2, y2, color):
+    try:
+        return canvas.create_line(x1, y1, x2, y2, color)
+    except TypeError:
+        shape = canvas.create_line(x1, y1, x2, y2)
+        try:
+            canvas.set_color(shape, color)
+        except:
+            pass
+        return shape
+
+
+def safe_delete(canvas, shape):
+    try:
+        canvas.delete(shape)
+    except:
+        pass
+
+
+# -----------------------------
+# CREATURE HELPERS
+# -----------------------------
+
+next_rabbit_id = 1
+
+
+def get_next_rabbit_id():
+    global next_rabbit_id
+    rabbit_id = next_rabbit_id
+    next_rabbit_id += 1
+    return rabbit_id
+
+
+def make_rabbit(x, y, energy):
+    return {
+        "id": get_next_rabbit_id(),
+        "x": x,
+        "y": y,
+        "energy": energy,
+        "dx": 0,
+        "dy": 0
+    }
+
+
+def make_fox(x, y, energy):
+    return {
+        "x": x,
+        "y": y,
+        "energy": energy,
+        "dx": 0,
+        "dy": 0,
+        "target_id": None,
+        "retarget_timer": 0
+    }
+
+
+def random_x(radius):
+    return random.randint(radius, WORLD_RIGHT_EDGE - radius)
+
+
+def random_y(radius):
+    return random.randint(INFO_BAR_HEIGHT + radius, CANVAS_HEIGHT - radius)
+
+
+def distance(x1, y1, x2, y2):
+    dx = x1 - x2
+    dy = y1 - y2
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def keep_in_bounds(creature, radius):
+    if creature["x"] < radius:
+        creature["x"] = radius
+    if creature["x"] > WORLD_RIGHT_EDGE - radius:
+        creature["x"] = WORLD_RIGHT_EDGE - radius
+
+    if creature["y"] < INFO_BAR_HEIGHT + radius:
+        creature["y"] = INFO_BAR_HEIGHT + radius
+    if creature["y"] > CANVAS_HEIGHT - radius:
+        creature["y"] = CANVAS_HEIGHT - radius
+
+
+def smooth_move(creature, target_dx, target_dy, speed, radius):
+    length = distance(0, 0, target_dx, target_dy)
+
+    if length > 0:
+        target_dx = target_dx / length * speed
+        target_dy = target_dy / length * speed
+
+    creature["dx"] = creature["dx"] * 0.70 + target_dx * 0.30
+    creature["dy"] = creature["dy"] * 0.70 + target_dy * 0.30
+
+    creature["x"] += creature["dx"]
+    creature["y"] += creature["dy"]
+
+    keep_in_bounds(creature, radius)
+
+
+def wander(creature, speed, radius):
+    target_dx = random.randint(-10, 10)
+    target_dy = random.randint(-10, 10)
+    smooth_move(creature, target_dx, target_dy, speed, radius)
+
+
+def create_grass():
+    return {
+        "x": random_x(GRASS_RADIUS),
+        "y": random_y(GRASS_RADIUS),
+        "size": random.randint(3, 6)
+    }
+
+
+# -----------------------------
+# SETUP
+# -----------------------------
+
+def setup_world():
+    grass = []
+    rabbits = []
+    foxes = []
+
+    for i in range(STARTING_GRASS):
+        grass.append(create_grass())
+
+    for i in range(STARTING_RABBITS):
+        rabbits.append(make_rabbit(random_x(RABBIT_RADIUS), random_y(RABBIT_RADIUS), RABBIT_START_ENERGY))
+
+    for i in range(STARTING_FOXES):
+        foxes.append(make_fox(random_x(FOX_RADIUS), random_y(FOX_RADIUS), FOX_START_ENERGY))
+
+    return grass, rabbits, foxes
+
+
+# -----------------------------
+# AI HELPERS
+# -----------------------------
+
+def find_closest_grass(rabbit, grass):
+    closest = None
+    closest_distance = RABBIT_GRASS_DETECTION_RADIUS
+
+    for patch in grass:
+        d = distance(rabbit["x"], rabbit["y"], patch["x"], patch["y"])
+        if d < closest_distance:
+            closest = patch
+            closest_distance = d
+
+    return closest
+
+
+def find_nearby_fox(rabbit, foxes):
+    closest = None
+    closest_distance = RABBIT_FOX_DETECTION_RADIUS
+
+    for fox in foxes:
+        d = distance(rabbit["x"], rabbit["y"], fox["x"], fox["y"])
+        if d < closest_distance:
+            closest = fox
+            closest_distance = d
+
+    return closest
+
+
+def find_rabbit_by_id(rabbits, rabbit_id):
+    for rabbit in rabbits:
+        if rabbit["id"] == rabbit_id:
+            return rabbit
+    return None
+
+
+def find_closest_rabbit(fox, rabbits):
+    closest = None
+    closest_distance = FOX_RABBIT_DETECTION_RADIUS
+
+    for rabbit in rabbits:
+        d = distance(fox["x"], fox["y"], rabbit["x"], rabbit["y"])
+        if d < closest_distance:
+            closest = rabbit
+            closest_distance = d
+
+    return closest
+
+
+# -----------------------------
+# UPDATE LOGIC
+# -----------------------------
+
+def grow_grass(grass, is_daytime):
+    if is_daytime:
+        grow_chance = GRASS_GROW_CHANCE_DAY
+    else:
+        grow_chance = GRASS_GROW_CHANCE_NIGHT
+
+    if len(grass) < MAX_GRASS and random.random() < grow_chance:
+        grass.append(create_grass())
+
+
+def update_rabbits(rabbits, grass, foxes):
+    new_rabbits = []
+
+    for rabbit in rabbits:
+        rabbit["energy"] -= RABBIT_ENERGY_LOSS
+
+        nearby_fox = find_nearby_fox(rabbit, foxes)
+
+        if nearby_fox is not None:
+            target_dx = rabbit["x"] - nearby_fox["x"]
+            target_dy = rabbit["y"] - nearby_fox["y"]
+            smooth_move(rabbit, target_dx, target_dy, RABBIT_FLEE_SPEED, RABBIT_RADIUS)
+        else:
+            closest_grass = find_closest_grass(rabbit, grass)
+
+            if closest_grass is not None:
+                target_dx = closest_grass["x"] - rabbit["x"]
+                target_dy = closest_grass["y"] - rabbit["y"]
+                smooth_move(rabbit, target_dx, target_dy, RABBIT_SPEED, RABBIT_RADIUS)
+            else:
+                wander(rabbit, RABBIT_SPEED, RABBIT_RADIUS)
+
+        eaten_grass = None
+        for patch in grass:
+            if distance(rabbit["x"], rabbit["y"], patch["x"], patch["y"]) < RABBIT_RADIUS + patch["size"]:
+                eaten_grass = patch
+                break
+
+        if eaten_grass is not None:
+            grass.remove(eaten_grass)
+            rabbit["energy"] += GRASS_ENERGY_GAIN
+
+        if rabbit["energy"] >= RABBIT_REPRODUCE_ENERGY:
+            rabbit["energy"] = rabbit["energy"] / 2
+            baby = make_rabbit(
+                rabbit["x"] + random.randint(-12, 12),
+                rabbit["y"] + random.randint(-12, 12),
+                rabbit["energy"]
+            )
+            keep_in_bounds(baby, RABBIT_RADIUS)
+            new_rabbits.append(baby)
+
+    alive_rabbits = []
+    for rabbit in rabbits:
+        if rabbit["energy"] > 0:
+            alive_rabbits.append(rabbit)
+
+    alive_rabbits.extend(new_rabbits)
+    return alive_rabbits
+
+
+def update_foxes(foxes, rabbits):
+    new_foxes = []
+
+    for fox in foxes:
+        fox["energy"] -= FOX_ENERGY_LOSS
+        fox["retarget_timer"] -= 1
+
+        target = find_rabbit_by_id(rabbits, fox["target_id"])
+
+        if target is not None:
+            d = distance(fox["x"], fox["y"], target["x"], target["y"])
+            if d > FOX_RABBIT_DETECTION_RADIUS * 1.4:
+                target = None
+
+        if target is None or fox["retarget_timer"] <= 0:
+            target = find_closest_rabbit(fox, rabbits)
+            fox["retarget_timer"] = FOX_RETARGET_TIME
+
+            if target is not None:
+                fox["target_id"] = target["id"]
+            else:
+                fox["target_id"] = None
+
+        if fox["energy"] < FOX_START_ENERGY * 0.55:
+            speed = HUNGRY_FOX_SPEED
+        else:
+            speed = FOX_SPEED
+
+        if target is not None:
+            target_dx = target["x"] - fox["x"]
+            target_dy = target["y"] - fox["y"]
+            smooth_move(fox, target_dx, target_dy, speed, FOX_RADIUS)
+        else:
+            wander(fox, FOX_SPEED, FOX_RADIUS)
+
+        eaten_rabbit = None
+        for rabbit in rabbits:
+            if distance(fox["x"], fox["y"], rabbit["x"], rabbit["y"]) < FOX_RADIUS + RABBIT_RADIUS:
+                eaten_rabbit = rabbit
+                break
+
+        if eaten_rabbit is not None:
+            rabbits.remove(eaten_rabbit)
+            fox["energy"] += RABBIT_ENERGY_GAIN
+            fox["target_id"] = None
+
+        if fox["energy"] >= FOX_REPRODUCE_ENERGY:
+            fox["energy"] = fox["energy"] / 2
+            baby = make_fox(
+                fox["x"] + random.randint(-15, 15),
+                fox["y"] + random.randint(-15, 15),
+                fox["energy"]
+            )
+            keep_in_bounds(baby, FOX_RADIUS)
+            new_foxes.append(baby)
+
+    alive_foxes = []
+    for fox in foxes:
+        if fox["energy"] > 0:
+            alive_foxes.append(fox)
+
+    alive_foxes.extend(new_foxes)
+    return alive_foxes
+
+
+def stabilize_population(grass, rabbits, foxes):
+    if len(rabbits) == 0 and len(grass) > 35:
+        for i in range(4):
+            rabbits.append(make_rabbit(random_x(RABBIT_RADIUS), random_y(RABBIT_RADIUS), RABBIT_START_ENERGY))
+
+    if len(foxes) == 0 and len(rabbits) > 18:
+        foxes.append(make_fox(random_x(FOX_RADIUS), random_y(FOX_RADIUS), FOX_START_ENERGY))
+
+
+# -----------------------------
+# DRAWING
+# -----------------------------
+
+def draw_circle(canvas, shapes, x, y, radius, color):
+    shape = safe_create_oval(canvas, x - radius, y - radius, x + radius, y + radius, color)
+    shapes.append(shape)
+
+
+def draw_info_bar(canvas, shapes, rabbits, foxes, grass, day, max_rabbits, max_foxes):
+    shapes.append(safe_create_rectangle(canvas, 0, 0, CANVAS_WIDTH, INFO_BAR_HEIGHT, INFO_BAR_COLOR))
+
+    stats = "Rabbits: " + str(len(rabbits))
+    stats += "   Foxes: " + str(len(foxes))
+    stats += "   Grass: " + str(len(grass))
+    stats += "   Day: " + str(day)
+    stats += "   Max Rabbits: " + str(max_rabbits)
+    stats += "   Max Foxes: " + str(max_foxes)
+
+    shapes.append(safe_create_text(canvas, 15, 32, stats, "black"))
+
+
+def draw_one_graph(canvas, shapes, title, history, line_color, left, top, right, bottom):
+    shapes.append(safe_create_rectangle(canvas, left, top, right, bottom, GRAPH_COLOR))
+
+    shapes.append(safe_create_text(canvas, left + 8, top + 16, title, "black"))
+    shapes.append(safe_create_text(canvas, left + 8, bottom - 8, "Time", "black"))
+    shapes.append(safe_create_text(canvas, left + 8, top + 34, "Population", "black"))
+
+    graph_left = left + 14
+    graph_right = right - 12
+    graph_top = top + 45
+    graph_bottom = bottom - 24
+
+    shapes.append(safe_create_line(canvas, graph_left, graph_bottom, graph_right, graph_bottom, "black"))
+    shapes.append(safe_create_line(canvas, graph_left, graph_top, graph_left, graph_bottom, "black"))
+
+    if len(history) < 2:
+        return
+
+    max_value = 1
+    for value in history:
+        if value > max_value:
+            max_value = value
+
+    last_x = None
+    last_y = None
+
+    for i in range(len(history)):
+        x = graph_left + i * (graph_right - graph_left) / (len(history) - 1)
+        y = graph_bottom - history[i] * (graph_bottom - graph_top) / max_value
+
+        if last_x is not None:
+            shapes.append(safe_create_line(canvas, last_x, last_y, x, y, line_color))
+
+        last_x = x
+        last_y = y
+
+
+def draw_graph(canvas, shapes, rabbit_history, fox_history):
+    left = WORLD_RIGHT_EDGE
+    top = INFO_BAR_HEIGHT
+    right = CANVAS_WIDTH
+    bottom = CANVAS_HEIGHT
+
+    middle = top + (bottom - top) / 2
+
+    draw_one_graph(
+        canvas,
+        shapes,
+        "Rabbit Population Over Time",
+        rabbit_history,
+        "green",
+        left,
+        top,
+        right,
+        middle
+    )
+
+    draw_one_graph(
+        canvas,
+        shapes,
+        "Fox Population Over Time",
+        fox_history,
+        "red",
+        left,
+        middle,
+        right,
+        bottom
+    )
+
+
+def draw_world(canvas, old_shapes, grass, rabbits, foxes, frame_count, max_rabbits, max_foxes, rabbit_history, fox_history):
+    shapes = []
+
+    day = frame_count // 180 + 1
+    is_daytime = frame_count % 360 < 260
+
+    if is_daytime:
+        background = BACKGROUND_COLOR
+        sky_object_color = "yellow"
+    else:
+        background = "midnightblue"
+        sky_object_color = "white"
+
+    shapes.append(safe_create_rectangle(canvas, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, background))
+
+    for patch in grass:
+        draw_circle(canvas, shapes, patch["x"], patch["y"], patch["size"], GRASS_COLOR)
+
+    for rabbit in rabbits:
+        draw_circle(canvas, shapes, rabbit["x"], rabbit["y"], RABBIT_RADIUS, RABBIT_COLOR)
+        draw_circle(canvas, shapes, rabbit["x"] - 4, rabbit["y"] - 9, 3, RABBIT_COLOR)
+        draw_circle(canvas, shapes, rabbit["x"] + 4, rabbit["y"] - 9, 3, RABBIT_COLOR)
+
+    for fox in foxes:
+        draw_circle(canvas, shapes, fox["x"], fox["y"], FOX_RADIUS, FOX_COLOR)
+        draw_circle(canvas, shapes, fox["x"] - 6, fox["y"] - 10, 4, FOX_COLOR)
+        draw_circle(canvas, shapes, fox["x"] + 6, fox["y"] - 10, 4, FOX_COLOR)
+        draw_circle(canvas, shapes, fox["x"], fox["y"] + 3, 3, "orange")
+
+    draw_circle(canvas, shapes, WORLD_RIGHT_EDGE - 35, INFO_BAR_HEIGHT + 35, 14, sky_object_color)
+    draw_graph(canvas, shapes, rabbit_history, fox_history)
+    draw_info_bar(canvas, shapes, rabbits, foxes, grass, day, max_rabbits, max_foxes)
+
+    for shape in old_shapes:
+        safe_delete(canvas, shape)
+
+    return shapes
+
+
+# -----------------------------
+# MAIN PROGRAM
+# -----------------------------
+
+def main():
+    canvas = Canvas(CANVAS_WIDTH, CANVAS_HEIGHT)
+
+    grass, rabbits, foxes = setup_world()
+
+    frame_count = 0
+    shapes = []
+
+    max_rabbits = len(rabbits)
+    max_foxes = len(foxes)
+
+    rabbit_history = [len(rabbits)]
+    fox_history = [len(foxes)]
+
+    shapes = draw_world(
+        canvas, shapes, grass, rabbits, foxes,
+        frame_count, max_rabbits, max_foxes,
+        rabbit_history, fox_history
+    )
+
+    while True:
+        is_daytime = frame_count % 360 < 260
+
+        grow_grass(grass, is_daytime)
+
+        rabbits = update_rabbits(rabbits, grass, foxes)
+        foxes = update_foxes(foxes, rabbits)
+
+        stabilize_population(grass, rabbits, foxes)
+
+        if len(rabbits) > max_rabbits:
+            max_rabbits = len(rabbits)
+        if len(foxes) > max_foxes:
+            max_foxes = len(foxes)
+
+        if frame_count % 8 == 0:
+            rabbit_history.append(len(rabbits))
+            fox_history.append(len(foxes))
+
+            if len(rabbit_history) > 70:
+                rabbit_history.pop(0)
+                fox_history.pop(0)
+
+        frame_count += 1
+
+        shapes = draw_world(
+            canvas, shapes, grass, rabbits, foxes,
+            frame_count, max_rabbits, max_foxes,
+            rabbit_history, fox_history
+        )
+
+        if DEBUG_PRINTS and frame_count % 80 == 0:
+            print("Running:", "rabbits =", len(rabbits), "foxes =", len(foxes), "grass =", len(grass))
+
+        time.sleep(DELAY)
+
+
+if __name__ == "__main__":
+    main()
